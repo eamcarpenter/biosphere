@@ -1,0 +1,799 @@
+<!--
+  Sealed Biosphere — Hex Drafting Prototype (v0.1)
+  ClumsyCat Games
+
+  The one question this tool exists to answer:
+  "Does arranging these tiles to close the cycles make your hands itch
+   to nudge one tile to a better spot?"
+
+  Everything here is deliberately small and legible:
+    - one fixed hex board (size adjustable)
+    - a handful of biome + tech tiles, each a producer/consumer node
+    - a hand-authored adjacency table (fully editable in-page)
+    - one goal: close every cycle (net production = consumption, sealed)
+
+  No runs, no clock, no crew morale, no thesis copy. Just the kernel.
+  All data is editable live; use Export to save a config as JSON.
+-->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sealed Biosphere — Hex Drafting Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --bg:        #14110d;   /* desert dusk, warm umber-black */
+    --bg-2:      #1c1813;
+    --panel:     #1f1a14;
+    --panel-2:   #251f18;
+    --line:      #342c22;
+    --line-soft: #2a2419;
+    --ink:       #ece4d4;   /* warm bone */
+    --ink-dim:   #a3977f;
+    --ink-faint: #6f6450;
+    --glass:     #6fd1c0;   /* glass terrarium teal-green (primary accent) */
+    --glass-dim: #2f6a62;
+    --overview:  #87aedd;   /* pale-blue-dot register (secondary accent) */
+    --amber:     #e3a85c;
+    --closed:    #93c98b;   /* cycle closed */
+    --open:      #d8765c;   /* cycle open / out of balance */
+    --radius: 10px;
+  }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; }
+  body{
+    background:
+      radial-gradient(1200px 700px at 70% -10%, #20271f55, transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, #2a201955, transparent 60%),
+      var(--bg);
+    color:var(--ink);
+    font-family:"Inter", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size:14px; line-height:1.45;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono{ font-family:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  header.top{
+    padding:18px 22px 14px;
+    border-bottom:1px solid var(--line-soft);
+    display:flex; align-items:flex-end; justify-content:space-between; gap:18px; flex-wrap:wrap;
+  }
+  .title{
+    font-family:"Fraunces", Georgia, serif;
+    font-weight:500; font-size:26px; letter-spacing:.2px; line-height:1.05;
+    margin:0;
+  }
+  .title .glass{ color:var(--glass); }
+  .subtitle{
+    color:var(--ink-dim); font-size:13px; margin-top:4px; max-width:62ch;
+    font-style:italic;
+  }
+  .goal{
+    color:var(--ink-dim); font-size:12px; text-align:right; max-width:34ch;
+  }
+  .goal b{ color:var(--ink); font-weight:600; font-style:normal; }
+
+  .wrap{
+    display:grid;
+    grid-template-columns: 230px minmax(0,1fr) 280px;
+    gap:16px; padding:16px 22px 28px; align-items:start;
+  }
+  @media (max-width: 1040px){
+    .wrap{ grid-template-columns:1fr; }
+  }
+
+  .panel{
+    background:linear-gradient(180deg, var(--panel), var(--bg-2));
+    border:1px solid var(--line); border-radius:var(--radius);
+    padding:14px;
+  }
+  .panel h2{
+    font-family:"Fraunces", Georgia, serif;
+    font-weight:500; font-size:14px; letter-spacing:.3px;
+    margin:0 0 10px; color:var(--ink);
+    display:flex; align-items:center; gap:8px;
+  }
+  .panel h2 .tick{ width:9px; height:9px; border-radius:2px; background:var(--glass); display:inline-block; }
+  .eyebrow{
+    font-family:"JetBrains Mono", monospace; font-size:10px; letter-spacing:1.5px;
+    text-transform:uppercase; color:var(--ink-faint); margin:0 0 6px;
+  }
+
+  /* ---- Palette ---- */
+  .palette{ display:flex; flex-direction:column; gap:6px; }
+  .tool{
+    display:flex; align-items:center; gap:10px;
+    padding:7px 9px; border-radius:8px; cursor:pointer;
+    border:1px solid transparent; background:transparent; color:var(--ink);
+    text-align:left; width:100%;
+    transition:background .12s, border-color .12s;
+  }
+  .tool:hover{ background:#ffffff08; }
+  .tool.active{ border-color:var(--glass-dim); background:#6fd1c014; }
+  .tool .chip{
+    width:20px; height:20px; border-radius:5px; flex:0 0 auto;
+    box-shadow: inset 0 0 0 1px #00000033, 0 0 10px -2px currentColor;
+  }
+  .tool .nm{ font-size:13px; flex:1; }
+  .tool .tag{ font-family:"JetBrains Mono",monospace; font-size:10px; color:var(--ink-faint); }
+  .group-label{ font-family:"JetBrains Mono",monospace; font-size:10px; letter-spacing:1.5px;
+    text-transform:uppercase; color:var(--ink-faint); margin:12px 0 4px; }
+
+  .controls{ display:flex; flex-direction:column; gap:9px; margin-top:14px; }
+  .row{ display:flex; align-items:center; gap:8px; justify-content:space-between; }
+  .btn{
+    font-size:12px; padding:6px 10px; border-radius:7px; cursor:pointer;
+    background:#ffffff0a; color:var(--ink); border:1px solid var(--line);
+    transition:background .12s, border-color .12s;
+  }
+  .btn:hover{ background:#ffffff14; border-color:var(--glass-dim); }
+  .btn.ghost{ background:transparent; }
+  input[type="range"]{ accent-color:var(--glass); width:120px; }
+  select, input[type="text"], input[type="number"]{
+    background:var(--bg); color:var(--ink); border:1px solid var(--line);
+    border-radius:6px; padding:4px 6px; font-size:12px; font-family:"JetBrains Mono",monospace;
+  }
+  input[type="color"]{ width:26px; height:24px; padding:0; border:1px solid var(--line); border-radius:5px; background:var(--bg); }
+
+  /* ---- Board ---- */
+  .board-wrap{ position:relative; }
+  .board{
+    width:100%; height:auto; display:block;
+    background:
+      radial-gradient(60% 60% at 50% 38%, #20302c33, transparent 70%);
+    border-radius:var(--radius);
+  }
+  .hex{ cursor:pointer; transition:filter .12s; }
+  .hex:hover{ filter:brightness(1.18); }
+  .hex-label{ font-family:"JetBrains Mono",monospace; font-size:11px; font-weight:600; fill:#0c0a07; pointer-events:none; opacity:.85; }
+  .syn-badge{ font-family:"JetBrains Mono",monospace; font-size:9px; font-weight:600; pointer-events:none; }
+  .hint{ color:var(--ink-faint); font-size:11px; margin-top:8px; text-align:center; }
+
+  /* ---- Gauges ---- */
+  .verdict{
+    font-family:"Fraunces", Georgia, serif; font-size:15px; margin:0 0 4px;
+  }
+  .verdict.closed{ color:var(--closed); }
+  .verdict.open{ color:var(--amber); }
+  .verdict-sub{ color:var(--ink-dim); font-size:12px; font-style:italic; margin:0 0 14px; }
+
+  .gauge{ margin-bottom:12px; }
+  .gauge .lbl{ display:flex; justify-content:space-between; align-items:baseline; margin-bottom:3px; }
+  .gauge .lbl .nm{ font-size:12px; color:var(--ink); }
+  .gauge .lbl .val{ font-family:"JetBrains Mono",monospace; font-size:12px; }
+  .track{
+    position:relative; height:8px; border-radius:5px;
+    background:linear-gradient(90deg,#d8765c22, #93c98b22, #d8765c22);
+    border:1px solid var(--line-soft);
+  }
+  .track .center{ position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#ffffff33; }
+  .track .band{ position:absolute; top:0; bottom:0; left:50%; transform:translateX(-50%); width:18%; background:#93c98b1f; border-radius:5px; }
+  .track .fill{ position:absolute; top:0; bottom:0; border-radius:5px; }
+  .net-note{ color:var(--ink-faint); font-size:11px; margin-top:8px; line-height:1.35; }
+
+  /* ---- Editors (collapsible) ---- */
+  .editors{ padding:0 22px 40px; }
+  details.editor{
+    border:1px solid var(--line); border-radius:var(--radius);
+    background:var(--bg-2); margin-bottom:12px; overflow:hidden;
+  }
+  details.editor > summary{
+    cursor:pointer; list-style:none; padding:12px 16px;
+    font-family:"Fraunces", Georgia, serif; font-size:14px; color:var(--ink);
+    display:flex; align-items:center; gap:10px;
+  }
+  details.editor > summary::-webkit-details-marker{ display:none; }
+  details.editor > summary .caret{ color:var(--glass); transition:transform .15s; display:inline-block; }
+  details.editor[open] > summary .caret{ transform:rotate(90deg); }
+  details.editor > summary .hint2{ color:var(--ink-faint); font-size:11px; font-style:italic; font-family:"Inter",sans-serif; margin-left:auto; }
+  .editor-body{ padding:4px 16px 16px; overflow-x:auto; }
+
+  table.data{ border-collapse:collapse; width:100%; font-size:12px; }
+  table.data th{
+    font-family:"JetBrains Mono",monospace; font-size:9.5px; letter-spacing:.6px; text-transform:uppercase;
+    color:var(--ink-faint); font-weight:500; text-align:center; padding:6px 6px; border-bottom:1px solid var(--line);
+    white-space:nowrap;
+  }
+  table.data th.left{ text-align:left; }
+  table.data td{ padding:4px 6px; border-bottom:1px solid var(--line-soft); text-align:center; }
+  table.data td.left{ text-align:left; }
+  table.data input[type="number"]{ width:46px; text-align:center; }
+  table.data input[type="text"]{ width:110px; }
+  .del{ color:var(--open); cursor:pointer; background:none; border:none; font-size:14px; padding:0 4px; }
+  .del:hover{ color:#ff8f74; }
+  .add-row{ margin-top:10px; }
+
+  textarea{
+    width:100%; min-height:90px; resize:vertical;
+    background:var(--bg); color:var(--ink); border:1px solid var(--line);
+    border-radius:7px; padding:8px; font-family:"JetBrains Mono",monospace; font-size:11px;
+  }
+  .io-row{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .io-msg{ font-size:11px; color:var(--ink-dim); }
+
+  footer{ color:var(--ink-faint); font-size:11px; text-align:center; padding:8px 22px 30px; font-style:italic; }
+</style>
+
+<header class="top">
+  <div>
+    <h1 class="title">Sealed Biosphere · <span class="glass">Drafting Bench</span></h1>
+    <div class="subtitle">Compose a closed world, then read whether its cycles meet. Nothing leaves the glass — every output has to come back around to someone.</div>
+  </div>
+  <div class="goal"><b>The one goal:</b> close every cycle. Each pool's net should rest near zero — production answering consumption, with no help from outside.</div>
+</header>
+
+<div class="wrap">
+
+  <!-- LEFT: palette + controls -->
+  <aside class="panel">
+    <h2><span class="tick"></span> Palette</h2>
+    <div class="eyebrow">Pick a tile, then paint the board</div>
+    <div id="palette" class="palette"></div>
+
+    <div class="controls">
+      <div class="group-label">Board</div>
+      <div class="row">
+        <label for="radius" style="color:var(--ink-dim);font-size:12px;">Size</label>
+        <input id="radius" type="range" min="2" max="4" step="1" value="3">
+        <span id="radiusVal" class="mono" style="font-size:12px;color:var(--ink-dim);">3</span>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button class="btn ghost" id="clearBtn">Clear board</button>
+        <button class="btn ghost" id="exampleBtn">Seed example</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- CENTER: hex board -->
+  <main class="panel board-wrap">
+    <h2><span class="tick"></span> The Enclosure</h2>
+    <svg id="board" class="board" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="hint" id="boardHint">Each hex shows its tile and, in the corner, its local adjacency reading (+ thrives / − strains).</div>
+  </main>
+
+  <!-- RIGHT: life-support gauges -->
+  <aside class="panel">
+    <h2><span class="tick"></span> Life Support</h2>
+    <p class="verdict" id="verdict">—</p>
+    <p class="verdict-sub" id="verdictSub">Place tiles to begin.</p>
+    <div id="gauges"></div>
+    <p class="net-note" id="netNote"></p>
+  </aside>
+</div>
+
+<!-- EDITORS -->
+<section class="editors">
+  <details class="editor" open>
+    <summary><span class="caret">▸</span> Biome &amp; Tech library <span class="hint2">what each tile makes and eats, per turn</span></summary>
+    <div class="editor-body">
+      <table class="data" id="biomeTable"></table>
+      <div class="add-row">
+        <button class="btn" id="addBiome">+ Add tile</button>
+        <span class="io-msg">Tech tiles are infrastructure “crutches.” The <b>neutralizes</b> field lets a tile cancel one named negative adjacency (format: <span class="mono">A|B</span>) when placed next to either side of it.</span>
+      </div>
+    </div>
+  </details>
+
+  <details class="editor">
+    <summary><span class="caret">▸</span> Adjacency table <span class="hint2">what neighbours do to each other</span></summary>
+    <div class="editor-body">
+      <table class="data" id="adjTable"></table>
+      <div class="add-row">
+        <button class="btn" id="addAdj">+ Add rule</button>
+        <span class="io-msg"><b>Synergy</b> is the local +/− feeling shown on each hex. The pool columns are the actual system effect the pairing adds when two such tiles touch.</span>
+      </div>
+    </div>
+  </details>
+
+  <details class="editor">
+    <summary><span class="caret">▸</span> Save / load a configuration <span class="hint2">JSON — keep your good layouts</span></summary>
+    <div class="editor-body">
+      <textarea id="ioBox" spellcheck="false" placeholder="Exported config appears here. Paste a saved config and press Load."></textarea>
+      <div class="io-row">
+        <button class="btn" id="exportBtn">Export current</button>
+        <button class="btn" id="loadBtn">Load from box</button>
+        <button class="btn ghost" id="downloadBtn">Download .json</button>
+        <span class="io-msg" id="ioMsg"></span>
+      </div>
+    </div>
+  </details>
+</section>
+
+<footer>A weekend brick. If nudging one tile to a better spot feels good here, the rest of the document is earned.</footer>
+
+<script>
+/* =========================================================================
+   DATA MODEL
+   Pools are the shared conservation accounts. For a sealed world, "closed"
+   means each pool's net rests near zero: production answering consumption.
+   ========================================================================= */
+
+const POOLS = ["O2", "CO2", "Water", "Food", "Waste"];
+const CLOSED_BAND = 1;   // |net| <= this counts as a closed cycle
+
+// Each tile: id, name, kind ('biome'|'tech'), color, deltas per pool,
+// and optional `neutralizes` [["A","B"], ...] for tech rule-editors.
+let TILES = defaultTiles();
+let ADJ   = defaultAdjacency();
+
+function defaultTiles(){
+  return [
+    // --- Biomes (living ecology) ---
+    { id:"rainforest", name:"Rainforest", kind:"biome", color:"#2f7d4f",
+      d:{O2:+4, CO2:-4, Water:-3, Food:0, Waste:0} },
+    { id:"grassland", name:"Grassland", kind:"biome", color:"#8aa84b",
+      d:{O2:+2, CO2:-2, Water:-1, Food:+1, Waste:0} },
+    { id:"farm", name:"Farm", kind:"biome", color:"#d9a84a",
+      d:{O2:+1, CO2:-1, Water:-2, Food:+4, Waste:+1} },
+    { id:"wetland", name:"Wetland", kind:"biome", color:"#3f9e96",
+      d:{O2:0, CO2:0, Water:+3, Food:0, Waste:-3} },
+    { id:"algae", name:"Algae tank", kind:"biome", color:"#57c6a0",
+      d:{O2:+3, CO2:-3, Water:-1, Food:+1, Waste:0} },
+    { id:"desert", name:"Desert", kind:"biome", color:"#c9a878",
+      d:{O2:0, CO2:0, Water:+1, Food:0, Waste:0} },
+    { id:"quarters", name:"Quarters (crew)", kind:"biome", color:"#d98a5a",
+      d:{O2:-3, CO2:+3, Water:-2, Food:-3, Waste:+3} },
+    // --- Tech (infrastructure crutches) ---
+    { id:"scrubber", name:"CO₂ scrubber", kind:"tech", color:"#8a96a8",
+      d:{O2:0, CO2:-4, Water:0, Food:0, Waste:0} },
+    { id:"reclaimer", name:"Water reclaimer", kind:"tech", color:"#6f8fb0",
+      d:{O2:0, CO2:0, Water:+4, Food:0, Waste:-1} },
+    { id:"thermal", name:"Thermal buffer", kind:"tech", color:"#a88fb0",
+      d:{O2:0, CO2:0, Water:0, Food:0, Waste:0}, neutralizes:[["wetland","desert"]] },
+  ];
+}
+
+function defaultAdjacency(){
+  // {a,b, syn, e:{pool:delta}}  — applied once per adjacent placed pair.
+  return [
+    { a:"wetland",   b:"farm",     syn:+2, e:{Waste:-1, Water:+1} },  // purifies runoff
+    { a:"farm",      b:"grassland",syn:+1, e:{Food:+1} },             // pollinator edge
+    { a:"algae",     b:"quarters", syn:+2, e:{CO2:-1} },              // recycles crew CO2
+    { a:"wetland",   b:"quarters", syn:+1, e:{Water:+1} },            // greywater
+    { a:"rainforest",b:"rainforest",syn:+1,e:{} },                    // biomass, tempts clustering
+    { a:"wetland",   b:"desert",   syn:-2, e:{} },                    // humidity clash
+    { a:"quarters",  b:"quarters", syn:-1, e:{} },                    // crowding
+  ];
+}
+
+/* =========================================================================
+   HEX GRID (axial coords, flat-top), hex-shaped board of radius R
+   ========================================================================= */
+
+const HEX_SIZE = 30;
+const DIRS = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+let radius = 3;
+let cells = new Map();        // "q,r" -> { q,r, tile:tileId|null }
+let selectedTool = "rainforest";
+
+function key(q,r){ return q+","+r; }
+function buildBoard(R){
+  radius = R;
+  const old = cells;
+  cells = new Map();
+  for(let q=-R;q<=R;q++){
+    for(let r=-R;r<=R;r++){
+      if(Math.max(Math.abs(q),Math.abs(r),Math.abs(q+r)) <= R){
+        const k = key(q,r);
+        const prev = old.get(k);
+        cells.set(k, { q, r, tile: prev ? prev.tile : null });
+      }
+    }
+  }
+}
+function hexCenter(q,r){
+  const x = HEX_SIZE * 1.5 * q;
+  const y = HEX_SIZE * Math.sqrt(3) * (r + q/2);
+  return {x,y};
+}
+function hexPoints(cx,cy,s){
+  const pts=[];
+  for(let i=0;i<6;i++){
+    const a = Math.PI/180 * (60*i);
+    pts.push((cx + s*Math.cos(a)).toFixed(2) + "," + (cy + s*Math.sin(a)).toFixed(2));
+  }
+  return pts.join(" ");
+}
+function neighbors(q,r){
+  return DIRS.map(([dq,dr]) => cells.get(key(q+dq, r+dr))).filter(Boolean);
+}
+
+/* =========================================================================
+   LOOKUPS + COMPUTATION
+   ========================================================================= */
+
+function tileById(id){ return TILES.find(t => t.id === id) || null; }
+
+function adjRule(a,b){
+  return ADJ.find(r => (r.a===a && r.b===b) || (r.a===b && r.b===a)) || null;
+}
+
+// Is the negative pairing (a,b) neutralized by a tech tile adjacent to
+// either of the two cells involved?
+function isNeutralized(a, b, cellA, cellB){
+  const want = [a,b].sort().join("|");
+  const check = (cell) => neighbors(cell.q, cell.r).some(n => {
+    const t = tileById(n.tile);
+    if(!t || !t.neutralizes) return false;
+    return t.neutralizes.some(pair => pair.slice().sort().join("|") === want);
+  });
+  return check(cellA) || check(cellB);
+}
+
+function compute(){
+  const totals = Object.fromEntries(POOLS.map(p => [p, 0]));
+  const localSyn = new Map();        // cellKey -> synergy sum
+  for(const c of cells.values()) localSyn.set(key(c.q,c.r), 0);
+
+  // 1) base production/consumption
+  for(const c of cells.values()){
+    const t = tileById(c.tile);
+    if(!t) continue;
+    for(const p of POOLS) totals[p] += (t.d[p] || 0);
+  }
+
+  // 2) adjacency effects — each unordered adjacent placed pair, once
+  const seen = new Set();
+  for(const c of cells.values()){
+    if(!c.tile) continue;
+    for(const [dq,dr] of DIRS){
+      const n = cells.get(key(c.q+dq, c.r+dr));
+      if(!n || !n.tile) continue;
+      const pairKey = [key(c.q,c.r), key(n.q,n.r)].sort().join("~");
+      if(seen.has(pairKey)) continue;
+      seen.add(pairKey);
+
+      const rule = adjRule(c.tile, n.tile);
+      if(!rule) continue;
+      if(rule.syn < 0 && isNeutralized(c.tile, n.tile, c, n)) continue;
+
+      localSyn.set(key(c.q,c.r), localSyn.get(key(c.q,c.r)) + rule.syn);
+      localSyn.set(key(n.q,n.r), localSyn.get(key(n.q,n.r)) + rule.syn);
+      for(const p of POOLS) totals[p] += (rule.e && rule.e[p]) || 0;
+    }
+  }
+  return { totals, localSyn };
+}
+
+/* =========================================================================
+   RENDER: board
+   ========================================================================= */
+
+const boardEl = document.getElementById("board");
+
+function renderBoard(){
+  const { localSyn } = compute();
+
+  // bounds
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  for(const c of cells.values()){
+    const {x,y} = hexCenter(c.q,c.r);
+    minX=Math.min(minX,x-HEX_SIZE); maxX=Math.max(maxX,x+HEX_SIZE);
+    minY=Math.min(minY,y-HEX_SIZE); maxY=Math.max(maxY,y+HEX_SIZE);
+  }
+  const pad=14;
+  boardEl.setAttribute("viewBox",
+    `${(minX-pad).toFixed(1)} ${(minY-pad).toFixed(1)} ${(maxX-minX+pad*2).toFixed(1)} ${(maxY-minY+pad*2).toFixed(1)}`);
+
+  let svg = "";
+  for(const c of cells.values()){
+    const {x,y} = hexCenter(c.q,c.r);
+    const t = tileById(c.tile);
+    const fill = t ? t.color : "#241f18";
+    const stroke = t ? "#00000055" : "#352d22";
+    const op = t ? 0.92 : 1;
+    svg += `<g class="hex" data-k="${key(c.q,c.r)}" style="color:${fill}">`;
+    svg += `<polygon points="${hexPoints(x,y,HEX_SIZE-1)}" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="1"/>`;
+    if(t){
+      // glow accent ring for living vs tech
+      const ring = t.kind==="tech" ? "#ffffff22" : "#ffffff12";
+      svg += `<polygon points="${hexPoints(x,y,HEX_SIZE-4)}" fill="none" stroke="${ring}" stroke-width="1"/>`;
+      const label = shortLabel(t.name);
+      svg += `<text class="hex-label" x="${x}" y="${y+3}" text-anchor="middle">${label}</text>`;
+      const s = localSyn.get(key(c.q,c.r)) || 0;
+      if(s !== 0){
+        const col = s>0 ? "var(--closed)" : "var(--open)";
+        const txt = (s>0?"+":"") + s;
+        svg += `<text class="syn-badge" x="${x+HEX_SIZE*0.62}" y="${y-HEX_SIZE*0.5}" text-anchor="middle" style="fill:${col}">${txt}</text>`;
+      }
+    }
+    svg += `</g>`;
+  }
+  boardEl.innerHTML = svg;
+
+  // bind clicks (+ drag paint)
+  boardEl.querySelectorAll(".hex").forEach(g=>{
+    g.addEventListener("mousedown", e => { painting=true; paintCell(g.dataset.k); });
+    g.addEventListener("mouseenter", () => { if(painting) paintCell(g.dataset.k); });
+  });
+
+  renderGauges();
+}
+
+let painting=false;
+window.addEventListener("mouseup", ()=> painting=false);
+
+function paintCell(k){
+  const c = cells.get(k);
+  if(!c) return;
+  c.tile = (selectedTool === "__erase__") ? null : selectedTool;
+  renderBoard();
+}
+
+function shortLabel(name){
+  // first letter, or a 2-char tag for clarity on similar names
+  const map = { "CO₂ scrubber":"Sc", "Water reclaimer":"Rc", "Thermal buffer":"Th",
+                "Algae tank":"Al", "Quarters (crew)":"Qt" };
+  return map[name] || name.trim()[0].toUpperCase();
+}
+
+/* =========================================================================
+   RENDER: gauges + verdict
+   ========================================================================= */
+
+function renderGauges(){
+  const { totals } = compute();
+  const placed = [...cells.values()].some(c => c.tile);
+  const hasCrew = [...cells.values()].some(c => c.tile === "quarters");
+
+  const gEl = document.getElementById("gauges");
+  let html = "";
+  const SCALE = 12; // net value mapped to half-track
+  for(const p of POOLS){
+    const v = totals[p];
+    const closed = Math.abs(v) <= CLOSED_BAND;
+    const col = closed ? "var(--closed)" : "var(--open)";
+    const half = 50; // percent
+    const w = Math.min(50, Math.abs(v)/SCALE*50);
+    const left = v >= 0 ? half : half - w;
+    const valTxt = (v>0?"+":"") + v;
+    html += `<div class="gauge">
+      <div class="lbl"><span class="nm">${p}</span><span class="val" style="color:${col}">${valTxt}</span></div>
+      <div class="track"><div class="band"></div><div class="center"></div>
+        <div class="fill" style="left:${left}%; width:${w}%; background:${col}; opacity:.8"></div>
+      </div></div>`;
+  }
+  gEl.innerHTML = html;
+
+  const openCount = POOLS.filter(p => Math.abs(totals[p]) > CLOSED_BAND).length;
+  const closedCount = POOLS.length - openCount;
+
+  const vEl = document.getElementById("verdict");
+  const sEl = document.getElementById("verdictSub");
+  if(!placed){
+    vEl.textContent = "—"; vEl.className="verdict";
+    sEl.textContent = "Place tiles to begin."; 
+  } else if(openCount === 0){
+    vEl.textContent = "Sealed and stable."; vEl.className="verdict closed";
+    sEl.textContent = hasCrew
+      ? "Every cycle closes — and there is someone inside for it to keep alive."
+      : "Every cycle closes, but there is no crew yet for the world to sustain. Add Quarters to give it a reason.";
+  } else {
+    vEl.textContent = `${closedCount} of ${POOLS.length} cycles closed.`; vEl.className="verdict open";
+    const open = POOLS.filter(p => Math.abs(totals[p]) > CLOSED_BAND)
+                      .map(p => `${p} ${totals[p]>0?"runs over":"runs short"}`);
+    sEl.textContent = open.join("; ") + ".";
+  }
+
+  document.getElementById("netNote").innerHTML = placed
+    ? "A surplus is as open as a deficit — in a sealed world, what you overproduce has nowhere to go. Aim every pool toward the green band."
+    : "";
+}
+
+/* =========================================================================
+   RENDER: palette
+   ========================================================================= */
+
+function renderPalette(){
+  const el = document.getElementById("palette");
+  let html = "";
+  const biomes = TILES.filter(t=>t.kind==="biome");
+  const tech   = TILES.filter(t=>t.kind==="tech");
+
+  const toolBtn = (t) => `
+    <button class="tool ${selectedTool===t.id?'active':''}" data-tool="${t.id}" style="color:${t.color}">
+      <span class="chip" style="background:${t.color}"></span>
+      <span class="nm" style="color:var(--ink)">${t.name}</span>
+    </button>`;
+
+  html += `<div class="group-label">Living ecology</div>`;
+  html += biomes.map(toolBtn).join("");
+  html += `<div class="group-label">Tech crutches</div>`;
+  html += tech.map(toolBtn).join("");
+  html += `<div class="group-label">Tool</div>`;
+  html += `<button class="tool ${selectedTool==='__erase__'?'active':''}" data-tool="__erase__" style="color:var(--ink-dim)">
+      <span class="chip" style="background:#2a2419"></span>
+      <span class="nm" style="color:var(--ink-dim)">Erase</span></button>`;
+
+  el.innerHTML = html;
+  el.querySelectorAll(".tool").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      selectedTool = b.dataset.tool;
+      renderPalette();
+    });
+  });
+}
+
+/* =========================================================================
+   RENDER: editors (biome library + adjacency)
+   ========================================================================= */
+
+function renderBiomeTable(){
+  const t = document.getElementById("biomeTable");
+  let h = "<thead><tr><th></th><th class='left'>Tile</th><th>Kind</th>";
+  for(const p of POOLS) h += `<th>${p}</th>`;
+  h += "<th>Neutralizes</th><th></th></tr></thead><tbody>";
+  TILES.forEach((ti,i)=>{
+    h += `<tr>
+      <td><input type="color" value="${ti.color}" data-i="${i}" class="b-color"></td>
+      <td class="left"><input type="text" value="${escapeAttr(ti.name)}" data-i="${i}" class="b-name"></td>
+      <td>
+        <select data-i="${i}" class="b-kind">
+          <option value="biome" ${ti.kind==='biome'?'selected':''}>biome</option>
+          <option value="tech" ${ti.kind==='tech'?'selected':''}>tech</option>
+        </select>
+      </td>`;
+    for(const p of POOLS){
+      h += `<td><input type="number" value="${ti.d[p]||0}" data-i="${i}" data-p="${p}" class="b-delta"></td>`;
+    }
+    const neu = (ti.neutralizes||[]).map(pr=>pr.join("|")).join(", ");
+    h += `<td><input type="text" value="${escapeAttr(neu)}" data-i="${i}" class="b-neu" placeholder="—" style="width:90px"></td>`;
+    h += `<td><button class="del" data-i="${i}" title="Remove">✕</button></td></tr>`;
+  });
+  h += "</tbody>";
+  t.innerHTML = h;
+
+  t.querySelectorAll(".b-color").forEach(el=>el.addEventListener("input",e=>{
+    TILES[+e.target.dataset.i].color = e.target.value; renderAll();
+  }));
+  t.querySelectorAll(".b-name").forEach(el=>el.addEventListener("input",e=>{
+    TILES[+e.target.dataset.i].name = e.target.value; renderPalette(); renderBoard();
+  }));
+  t.querySelectorAll(".b-kind").forEach(el=>el.addEventListener("change",e=>{
+    TILES[+e.target.dataset.i].kind = e.target.value; renderAll();
+  }));
+  t.querySelectorAll(".b-delta").forEach(el=>el.addEventListener("input",e=>{
+    TILES[+e.target.dataset.i].d[e.target.dataset.p] = num(e.target.value); renderBoard();
+  }));
+  t.querySelectorAll(".b-neu").forEach(el=>el.addEventListener("input",e=>{
+    const v = e.target.value.trim();
+    TILES[+e.target.dataset.i].neutralizes = v
+      ? v.split(",").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()))
+      : undefined;
+    renderBoard();
+  }));
+  t.querySelectorAll(".del").forEach(el=>el.addEventListener("click",e=>{
+    const i = +e.target.dataset.i; const id = TILES[i].id;
+    TILES.splice(i,1);
+    ADJ = ADJ.filter(r => r.a!==id && r.b!==id);
+    for(const c of cells.values()) if(c.tile===id) c.tile=null;
+    if(selectedTool===id) selectedTool = TILES[0] ? TILES[0].id : "__erase__";
+    renderAll();
+  }));
+}
+
+function renderAdjTable(){
+  const t = document.getElementById("adjTable");
+  const opts = TILES.map(ti=>`<option value="${ti.id}">${escapeAttr(ti.name)}</option>`).join("");
+  let h = "<thead><tr><th class='left'>Tile A</th><th class='left'>Tile B</th><th>Synergy</th>";
+  for(const p of POOLS) h += `<th>${p}</th>`;
+  h += "<th></th></tr></thead><tbody>";
+  ADJ.forEach((r,i)=>{
+    h += `<tr>
+      <td class="left"><select data-i="${i}" class="a-a">${optsSel(opts,r.a)}</select></td>
+      <td class="left"><select data-i="${i}" class="a-b">${optsSel(opts,r.b)}</select></td>
+      <td><input type="number" value="${r.syn}" data-i="${i}" class="a-syn"></td>`;
+    for(const p of POOLS){
+      h += `<td><input type="number" value="${(r.e&&r.e[p])||0}" data-i="${i}" data-p="${p}" class="a-e"></td>`;
+    }
+    h += `<td><button class="del" data-i="${i}">✕</button></td></tr>`;
+  });
+  h += "</tbody>";
+  t.innerHTML = h;
+
+  t.querySelectorAll(".a-a").forEach(el=>el.addEventListener("change",e=>{ ADJ[+e.target.dataset.i].a=e.target.value; renderBoard(); }));
+  t.querySelectorAll(".a-b").forEach(el=>el.addEventListener("change",e=>{ ADJ[+e.target.dataset.i].b=e.target.value; renderBoard(); }));
+  t.querySelectorAll(".a-syn").forEach(el=>el.addEventListener("input",e=>{ ADJ[+e.target.dataset.i].syn=num(e.target.value); renderBoard(); }));
+  t.querySelectorAll(".a-e").forEach(el=>el.addEventListener("input",e=>{
+    const r = ADJ[+e.target.dataset.i]; r.e = r.e||{}; r.e[e.target.dataset.p]=num(e.target.value); renderBoard();
+  }));
+  t.querySelectorAll(".del").forEach(el=>el.addEventListener("click",e=>{ ADJ.splice(+e.target.dataset.i,1); renderAdjTable(); renderBoard(); }));
+}
+
+function optsSel(opts, val){
+  return opts.replace(`value="${val}"`, `value="${val}" selected`);
+}
+
+/* =========================================================================
+   HELPERS + WIRING
+   ========================================================================= */
+
+function num(v){ const n = parseFloat(v); return isNaN(n)?0:n; }
+function escapeAttr(s){ return String(s).replace(/"/g,"&quot;"); }
+function slug(s){ return s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"") || ("tile"+Date.now()); }
+
+function renderAll(){
+  renderPalette();
+  renderBoard();
+  renderBiomeTable();
+  renderAdjTable();
+}
+
+document.getElementById("addBiome").addEventListener("click", ()=>{
+  let id = slug("new tile"); let n=2;
+  while(TILES.some(t=>t.id===id)){ id = slug("new tile "+n); n++; }
+  TILES.push({ id, name:"New tile", kind:"biome", color:"#9a8f7d",
+    d:Object.fromEntries(POOLS.map(p=>[p,0])) });
+  renderAll();
+});
+document.getElementById("addAdj").addEventListener("click", ()=>{
+  if(TILES.length<1) return;
+  ADJ.push({ a:TILES[0].id, b:TILES[0].id, syn:0, e:{} });
+  renderAdjTable(); renderBoard();
+});
+
+document.getElementById("radius").addEventListener("input", e=>{
+  document.getElementById("radiusVal").textContent = e.target.value;
+  buildBoard(+e.target.value); renderBoard();
+});
+document.getElementById("clearBtn").addEventListener("click", ()=>{
+  for(const c of cells.values()) c.tile=null; renderBoard();
+});
+document.getElementById("exampleBtn").addEventListener("click", seedExample);
+
+// --- export / import ---
+function currentConfig(){
+  return {
+    pools: POOLS, radius,
+    tiles: TILES, adj: ADJ,
+    board: [...cells.values()].filter(c=>c.tile).map(c=>({q:c.q,r:c.r,tile:c.tile}))
+  };
+}
+document.getElementById("exportBtn").addEventListener("click", ()=>{
+  document.getElementById("ioBox").value = JSON.stringify(currentConfig(), null, 2);
+  msg("Exported. Copy the box, or download below.");
+});
+document.getElementById("downloadBtn").addEventListener("click", ()=>{
+  const blob = new Blob([JSON.stringify(currentConfig(),null,2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "biosphere-config.json"; a.click();
+  URL.revokeObjectURL(a.href); msg("Downloaded biosphere-config.json");
+});
+document.getElementById("loadBtn").addEventListener("click", ()=>{
+  try{
+    const cfg = JSON.parse(document.getElementById("ioBox").value);
+    if(cfg.tiles) TILES = cfg.tiles;
+    if(cfg.adj)   ADJ   = cfg.adj;
+    const R = cfg.radius || 3;
+    document.getElementById("radius").value = R;
+    document.getElementById("radiusVal").textContent = R;
+    buildBoard(R);
+    if(cfg.board){
+      for(const b of cfg.board){ const c = cells.get(key(b.q,b.r)); if(c) c.tile=b.tile; }
+    }
+    selectedTool = TILES[0] ? TILES[0].id : "__erase__";
+    renderAll(); msg("Loaded.");
+  }catch(err){ msg("Couldn't parse that — check the JSON.", true); }
+});
+function msg(s, bad){ const m=document.getElementById("ioMsg"); m.textContent=s; m.style.color = bad?"var(--open)":"var(--ink-dim)"; }
+
+// --- a small worked example so the bench isn't empty on open ---
+function seedExample(){
+  buildBoard(radius);
+  for(const c of cells.values()) c.tile=null;
+  const put = (q,r,t)=>{ const c=cells.get(key(q,r)); if(c) c.tile=t; };
+  put(0,0,"quarters");
+  put(1,0,"algae"); put(0,1,"farm"); put(-1,1,"wetland");
+  put(-1,0,"rainforest"); put(0,-1,"grassland"); put(1,-1,"rainforest");
+  put(1,1,"wetland"); put(-1,-1,"farm");
+  renderBoard();
+}
+
+/* boot */
+buildBoard(3);
+renderAll();
+seedExample();
+</script>
